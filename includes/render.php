@@ -210,6 +210,9 @@ function link_ahead_search_content( $needle, $limit ) {
 /**
  * All IDs that stand for the same post: the post itself and its translations.
  *
+ * Polylang: pll_get_post_translations(). WPML: the documented filters
+ * wpml_element_trid and wpml_get_element_translations.
+ *
  * @param int $post_id Post ID.
  * @return int[]
  */
@@ -218,7 +221,21 @@ function link_ahead_translation_ids( $post_id ) {
 	if ( function_exists( 'pll_get_post_translations' ) ) {
 		$ids = array_merge( $ids, array_map( 'intval', (array) pll_get_post_translations( $post_id ) ) );
 	}
-	return array_values( array_unique( $ids ) );
+	if ( has_filter( 'wpml_element_trid' ) && has_filter( 'wpml_get_element_translations' ) ) {
+		$element_type = 'post_' . get_post_type( $post_id );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- documented WPML API filter.
+		$trid = apply_filters( 'wpml_element_trid', null, $post_id, $element_type );
+		if ( $trid ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- documented WPML API filter.
+			$translations = apply_filters( 'wpml_get_element_translations', null, $trid, $element_type );
+			foreach ( is_array( $translations ) ? $translations : array() as $translation ) {
+				if ( is_object( $translation ) && ! empty( $translation->element_id ) ) {
+					$ids[] = (int) $translation->element_id;
+				}
+			}
+		}
+	}
+	return array_values( array_unique( array_filter( $ids ) ) );
 }
 
 /**
