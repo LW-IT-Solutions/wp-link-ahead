@@ -29,9 +29,54 @@ function link_ahead_admin_menu() {
 add_action( 'admin_menu', 'link_ahead_admin_menu' );
 
 /**
+ * "Report" next to "Deactivate" in the plugin list, for users who may open it.
+ *
+ * @param string[] $links Action links.
+ * @return string[]
+ */
+function link_ahead_action_links( $links ) {
+	if ( current_user_can( 'edit_others_posts' ) ) {
+		array_unshift( $links, '<a href="' . esc_url( admin_url( 'tools.php?page=link-ahead' ) ) . '">' . esc_html__( 'Report', 'link-ahead' ) . '</a>' );
+	}
+	return $links;
+}
+add_filter( 'plugin_action_links_' . plugin_basename( LINK_AHEAD_FILE ), 'link_ahead_action_links' );
+
+/**
+ * Help tabs of the report: what the states mean and how a placeholder is added.
+ */
+function link_ahead_help_tabs() {
+	$screen = get_current_screen();
+	if ( ! $screen ) {
+		return;
+	}
+	$screen->add_help_tab(
+		array(
+			'id'      => 'link-ahead-states',
+			'title'   => __( 'States', 'link-ahead' ),
+			'content' => '<p>' . esc_html__( 'Linked: the target is published, visitors see a link.', 'link-ahead' ) . '</p>'
+				. '<p>' . esc_html__( 'Waiting: the target is scheduled. The link turns on by itself at the publication time.', 'link-ahead' ) . '</p>'
+				. '<p>' . esc_html__( 'Needs attention: the target is a draft, pending, private, in the trash or deleted. The words stay plain text until this is fixed.', 'link-ahead' ) . '</p>',
+		)
+	);
+	$screen->add_help_tab(
+		array(
+			'id'      => 'link-ahead-usage',
+			'title'   => __( 'Adding a placeholder', 'link-ahead' ),
+			'content' => '<p>' . esc_html__( 'In the block editor, select the words that should become a link.', 'link-ahead' ) . '</p>'
+				. '<p>' . esc_html__( 'Open the arrow menu of the formatting toolbar and choose Link Ahead.', 'link-ahead' ) . '</p>'
+				. '<p>' . esc_html__( 'Pick a scheduled, draft or pending post. The words stay text until it is published.', 'link-ahead' ) . '</p>'
+				. '<p>' . esc_html__( 'Classic editor: [link_ahead id="123"]link text[/link_ahead], where 123 is the ID of the target post.', 'link-ahead' ) . '</p>',
+		)
+	);
+	$screen->set_help_sidebar( '<p>' . esc_html__( 'The report only reads posts. It changes nothing.', 'link-ahead' ) . '</p>' );
+}
+add_action( 'load-tools_page_link-ahead', 'link_ahead_help_tabs' );
+
+/**
  * Collects all placeholders.
  *
- * @return array[] Rows with source, text and target.
+ * @return array Rows with source, text and target; whether the scan was cut off; number of posts read.
  */
 function link_ahead_collect() {
 	$anchors    = link_ahead_search_content( 'data-link-ahead=', LINK_AHEAD_REPORT_LIMIT );
@@ -62,7 +107,7 @@ function link_ahead_collect() {
 		}
 	}
 	$truncated = count( $anchors ) >= LINK_AHEAD_REPORT_LIMIT || count( $shortcodes ) >= LINK_AHEAD_REPORT_LIMIT;
-	return array( $rows, $truncated );
+	return array( $rows, $truncated, count( $posts ) );
 }
 
 /**
@@ -136,8 +181,10 @@ function link_ahead_target_state( $target_id ) {
  * @param string $key State key from link_ahead_target_state().
  * @return string
  */
-function link_ahead_state_hint( $key ) {
+function link_ahead_state_hint( $key, $time = 0 ) {
 	switch ( $key ) {
+		case 'scheduled':
+			return ( $time > 0 && $time <= time() ) ? __( 'Missed schedule: the time has passed, but WordPress has not published the target yet. It usually does so on the next visit to the site.', 'link-ahead' ) : '';
 		case 'unscheduled':
 			return __( 'Schedule or publish the target; the link then turns on by itself.', 'link-ahead' );
 		case 'trash':
@@ -146,9 +193,31 @@ function link_ahead_state_hint( $key ) {
 			return __( 'The target was deleted. Remove the placeholder or link another post.', 'link-ahead' );
 		case 'private':
 			return __( 'Private posts are never linked for visitors.', 'link-ahead' );
+		case 'other':
+			return __( 'Only published posts are linked. Publish or schedule the target.', 'link-ahead' );
 		default:
 			return '';
 	}
+}
+
+/**
+ * Address of a filtered view of the report.
+ *
+ * @param string $key      View key.
+ * @param string $base_url Address of the report.
+ * @return string
+ */
+function link_ahead_view_url( $key, $base_url ) {
+	if ( 'all' === $key ) {
+		return $base_url;
+	}
+	return add_query_arg(
+		array(
+			'state'    => $key,
+			'_wpnonce' => wp_create_nonce( 'link_ahead_view' ),
+		),
+		$base_url
+	);
 }
 
 /**
@@ -191,6 +260,7 @@ function link_ahead_report_assets( $hook ) {
 			'target'  => __( 'Only placeholders that point to "%s".', 'link-ahead' ),
 			'showAll' => __( 'Show all', 'link-ahead' ),
 			'none'    => __( 'No placeholder matches.', 'link-ahead' ),
+			'reset'   => __( 'Reset search and filters', 'link-ahead' ),
 		)
 	);
 }
@@ -284,7 +354,7 @@ function link_ahead_fix_list( array $rows ) {
 								/* translators: 1: link text, 2: title of the post that contains the placeholder */
 								__( '"%1$s" in %2$s', 'link-ahead' ),
 								$row['text'],
-								get_the_title( $row['source'] )
+								link_ahead_title( $row['source'] )
 							)
 						);
 						?>
@@ -317,6 +387,7 @@ function link_ahead_timeline( array $rows ) {
 			'id'    => $row['target_id'],
 			'title' => get_the_title( $row['target_id'] ),
 			'time'  => max( $now, $row['state']['time'] ),
+			'due'   => $row['state']['time'],
 			'count' => 0,
 		);
 	}
@@ -340,13 +411,76 @@ function link_ahead_timeline( array $rows ) {
 }
 
 /**
+ * Title of a post for the report, or "(no title)".
+ *
+ * @param int $post_id Post ID.
+ * @return string
+ */
+function link_ahead_title( $post_id ) {
+	$title = get_the_title( $post_id );
+	return '' === trim( wp_strip_all_tags( $title ) ) ? __( '(no title)', 'link-ahead' ) : $title;
+}
+
+/**
+ * Status, type and language of the post that contains a placeholder, e.g. "Draft · Page · DE".
+ *
+ * @param int $post_id Post ID.
+ * @return string
+ */
+function link_ahead_source_note( $post_id ) {
+	$post  = get_post( $post_id );
+	$parts = array();
+	if ( ! $post ) {
+		return '';
+	}
+	$status = get_post_status_object( $post->post_status );
+	$type   = get_post_type_object( $post->post_type );
+	if ( $status ) {
+		$parts[] = $status->label;
+	}
+	if ( $type ) {
+		$parts[] = $type->labels->singular_name;
+	}
+	if ( function_exists( 'pll_get_post_language' ) ) {
+		$language = (string) pll_get_post_language( $post->ID, 'slug' );
+		if ( '' !== $language ) {
+			$parts[] = strtoupper( $language );
+		}
+	}
+	return implode( ' · ', $parts );
+}
+
+/**
+ * How many rows of dots the timeline needs (dots on nearly the same day are stacked).
+ *
+ * @param array $timeline Result of link_ahead_timeline().
+ * @return int
+ */
+function link_ahead_timeline_rows( array $timeline ) {
+	$seen = array();
+	$max  = 0;
+	foreach ( $timeline['items'] as $item ) {
+		$pos = min( 100, max( 0, ( $item['time'] - time() ) / ( $timeline['days'] * DAY_IN_SECONDS ) * 100 ) );
+		$row = 0;
+		foreach ( $seen as $other ) {
+			if ( abs( $other - $pos ) < 4 ) {
+				++$row;
+			}
+		}
+		$seen[] = $pos;
+		$max    = max( $max, min( 3, $row ) );
+	}
+	return $max + 1;
+}
+
+/**
  * Renders the report page.
  */
 function link_ahead_render_report() {
 	if ( ! current_user_can( 'edit_others_posts' ) ) {
 		return;
 	}
-	list( $raw, $truncated ) = link_ahead_collect();
+	list( $raw, $truncated, $scanned ) = link_ahead_collect();
 
 	$rows   = array();
 	$counts = array(
@@ -376,9 +510,13 @@ function link_ahead_render_report() {
 		}
 	);
 
-	// The view only filters the read-only list; nothing is changed.
-	$view = sanitize_key( (string) filter_input( INPUT_GET, 'state', FILTER_SANITIZE_SPECIAL_CHARS ) );
-	$view = isset( $counts[ $view ] ) ? $view : 'all';
+	// The view only filters the read-only list; its links carry a nonce.
+	$view  = 'all';
+	$nonce = isset( $_GET['_wpnonce'] ) && is_string( $_GET['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ) : '';
+	if ( '' !== $nonce && wp_verify_nonce( $nonce, 'link_ahead_view' ) && isset( $_GET['state'] ) && is_string( $_GET['state'] ) ) {
+		$view = sanitize_key( wp_unslash( $_GET['state'] ) );
+	}
+	$view  = isset( $counts[ $view ] ) ? $view : 'all';
 	$shown = 'all' === $view ? $rows : array_values(
 		array_filter(
 			$rows,
@@ -388,13 +526,13 @@ function link_ahead_render_report() {
 		)
 	);
 
-	$views = array(
+	$views    = array(
 		'all'       => __( 'All', 'link-ahead' ),
 		'attention' => __( 'Needs attention', 'link-ahead' ),
 		'waiting'   => __( 'Waiting', 'link-ahead' ),
 		'linked'    => __( 'Linked', 'link-ahead' ),
 	);
-	$tiles = array(
+	$tiles    = array(
 		'all'       => array( __( 'Placeholders', 'link-ahead' ), 'admin-links', __( 'in posts you can edit', 'link-ahead' ) ),
 		'waiting'   => array( __( 'Waiting', 'link-ahead' ), 'calendar-alt', __( 'target is scheduled', 'link-ahead' ) ),
 		'linked'    => array( __( 'Linked', 'link-ahead' ), 'yes-alt', __( 'target is published', 'link-ahead' ) ),
@@ -409,10 +547,18 @@ function link_ahead_render_report() {
 		<?php if ( $truncated ) : ?>
 			<div class="notice notice-warning inline"><p>
 				<?php
-				/* translators: %d: number of posts scanned. */
-				echo esc_html( sprintf( __( 'Only the %d most recent posts with placeholders were scanned.', 'link-ahead' ), LINK_AHEAD_REPORT_LIMIT ) );
+				/* translators: %s: number of posts scanned. */
+				echo esc_html( sprintf( __( 'Only the %s most recent posts with placeholders were scanned.', 'link-ahead' ), number_format_i18n( LINK_AHEAD_REPORT_LIMIT ) ) );
 				?>
 			</p></div>
+		<?php endif; ?>
+		<?php if ( $scanned ) : ?>
+			<p class="link-ahead-scanned">
+				<?php
+				/* translators: %s: number of posts. */
+				echo esc_html( sprintf( _n( 'Read from %s post with placeholders that you can edit.', 'Read from %s posts with placeholders that you can edit.', $scanned, 'link-ahead' ), number_format_i18n( $scanned ) ) );
+				?>
+			</p>
 		<?php endif; ?>
 		<?php if ( ! $rows ) : ?>
 			<div class="link-ahead-empty">
@@ -433,7 +579,7 @@ function link_ahead_render_report() {
 			<dl class="link-ahead-tiles">
 				<?php foreach ( $tiles as $link_ahead_key => $link_ahead_tile ) : ?>
 					<div class="link-ahead-tile is-<?php echo esc_attr( $link_ahead_key ); ?>">
-						<dt><span class="dashicons dashicons-<?php echo esc_attr( $link_ahead_tile[1] ); ?>" aria-hidden="true"></span><?php echo esc_html( $link_ahead_tile[0] ); ?></dt>
+						<dt><span class="dashicons dashicons-<?php echo esc_attr( $link_ahead_tile[1] ); ?>" aria-hidden="true"></span><a class="link-ahead-tile-link" data-la-view="<?php echo esc_attr( $link_ahead_key ); ?>" href="<?php echo esc_url( link_ahead_view_url( $link_ahead_key, $base_url ) ); ?>"><?php echo esc_html( $link_ahead_tile[0] ); ?></a></dt>
 						<dd><span class="link-ahead-num" data-la-count="<?php echo esc_attr( (string) $counts[ $link_ahead_key ] ); ?>"><?php echo esc_html( number_format_i18n( $counts[ $link_ahead_key ] ) ); ?></span><span><?php echo esc_html( $link_ahead_tile[2] ); ?></span></dd>
 					</div>
 				<?php endforeach; ?>
@@ -441,7 +587,8 @@ function link_ahead_render_report() {
 			</div>
 
 			<?php if ( $timeline['items'] ) : ?>
-				<section class="link-ahead-timeline" aria-labelledby="link-ahead-timeline-title">
+				<?php $link_ahead_rows = link_ahead_timeline_rows( $timeline ); ?>
+				<section class="link-ahead-timeline" aria-labelledby="link-ahead-timeline-title" style="<?php echo esc_attr( '--la-rows:' . $link_ahead_rows ); ?>">
 					<h2 id="link-ahead-timeline-title"><?php esc_html_e( 'When the waiting links turn on', 'link-ahead' ); ?></h2>
 					<div class="link-ahead-axis">
 						<span class="link-ahead-axis-start" aria-hidden="true"><?php esc_html_e( 'Today', 'link-ahead' ); ?></span>
@@ -451,30 +598,53 @@ function link_ahead_render_report() {
 							echo esc_html( sprintf( _n( '+%d day', '+%d days', $timeline['days'], 'link-ahead' ), $timeline['days'] ) );
 							?>
 						</span>
+						<?php $link_ahead_prev = array(); ?>
 						<?php foreach ( $timeline['items'] as $link_ahead_i => $link_ahead_item ) : ?>
-							<?php $link_ahead_pos = min( 100, max( 0, ( $link_ahead_item['time'] - time() ) / ( $timeline['days'] * DAY_IN_SECONDS ) * 100 ) ); ?>
+							<?php
+							$link_ahead_pos = min( 100, max( 0, ( $link_ahead_item['time'] - time() ) / ( $timeline['days'] * DAY_IN_SECONDS ) * 100 ) );
+							// Dots closer than 4 % share a column: each further one sits one row higher.
+							$link_ahead_row = 0;
+							foreach ( $link_ahead_prev as $link_ahead_other ) {
+								if ( abs( $link_ahead_other - $link_ahead_pos ) < 4 ) {
+									++$link_ahead_row;
+								}
+							}
+							$link_ahead_prev[] = $link_ahead_pos;
+							$link_ahead_row    = min( 3, $link_ahead_row );
+							?>
 							<?php
 							/* translators: 1: number on the timeline, 2: post title, 3: date and time */
-							$link_ahead_dot_text = sprintf( __( '%1$s. %2$s, %3$s', 'link-ahead' ), number_format_i18n( $link_ahead_i + 1 ), $link_ahead_item['title'], wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $link_ahead_item['time'] ) );
+							$link_ahead_dot_text = sprintf( __( '%1$s. %2$s, %3$s', 'link-ahead' ), number_format_i18n( $link_ahead_i + 1 ), $link_ahead_item['title'], wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $link_ahead_item['due'] ) );
 							?>
-							<a class="link-ahead-dot<?php echo esc_attr( $link_ahead_pos > 80 ? ' is-right' : ( $link_ahead_pos < 20 ? ' is-left' : '' ) ); ?>" href="<?php echo esc_attr( '#link-ahead-date-' . ( $link_ahead_i + 1 ) ); ?>" style="<?php echo esc_attr( 'left:' . round( $link_ahead_pos, 2 ) . '%' ); ?>" data-la-target="<?php echo esc_attr( (string) $link_ahead_item['id'] ); ?>" data-la-title="<?php echo esc_attr( $link_ahead_item['title'] ); ?>" aria-label="<?php echo esc_attr( $link_ahead_dot_text ); ?>"><?php echo esc_html( number_format_i18n( $link_ahead_i + 1 ) ); ?><span class="link-ahead-dot-tip" aria-hidden="true"><?php echo esc_html( $link_ahead_dot_text ); ?></span></a>
+							<a class="link-ahead-dot<?php echo esc_attr( $link_ahead_pos > 80 ? ' is-right' : ( $link_ahead_pos < 20 ? ' is-left' : '' ) ); ?>" href="<?php echo esc_url( '#link-ahead-date-' . ( $link_ahead_i + 1 ) ); ?>" style="<?php echo esc_attr( 'left:' . round( $link_ahead_pos, 2 ) . '%;top:' . ( -12 - 30 * $link_ahead_row ) . 'px' ); ?>" data-la-target="<?php echo esc_attr( (string) $link_ahead_item['id'] ); ?>" data-la-title="<?php echo esc_attr( $link_ahead_item['title'] ); ?>" aria-label="<?php echo esc_attr( $link_ahead_dot_text ); ?>"><?php echo esc_html( number_format_i18n( $link_ahead_i + 1 ) ); ?><span class="link-ahead-dot-tip" aria-hidden="true"><?php echo esc_html( $link_ahead_dot_text ); ?></span></a>
 						<?php endforeach; ?>
 					</div>
 					<ol class="link-ahead-dates">
 						<?php foreach ( $timeline['items'] as $link_ahead_i => $link_ahead_item ) : ?>
 							<li id="<?php echo esc_attr( 'link-ahead-date-' . ( $link_ahead_i + 1 ) ); ?>" tabindex="-1">
-								<strong><?php echo esc_html( $link_ahead_item['title'] ); ?></strong>
+								<strong><?php echo esc_html( '' !== trim( $link_ahead_item['title'] ) ? $link_ahead_item['title'] : __( '(no title)', 'link-ahead' ) ); ?></strong>
 								<span>
 									<?php
-									echo esc_html(
-										sprintf(
-											/* translators: 1: date and time, 2: relative time such as "3 days", 3: number of placeholders. */
-											_n( '%1$s, in %2$s · %3$d placeholder', '%1$s, in %2$s · %3$d placeholders', $link_ahead_item['count'], 'link-ahead' ),
-											wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $link_ahead_item['time'] ),
-											human_time_diff( time(), $link_ahead_item['time'] ),
-											$link_ahead_item['count']
-										)
-									);
+									if ( $link_ahead_item['due'] <= time() ) {
+										echo esc_html(
+											sprintf(
+												/* translators: 1: date and time, 2: number of placeholders. */
+												_n( '%1$s, missed schedule · %2$d placeholder', '%1$s, missed schedule · %2$d placeholders', $link_ahead_item['count'], 'link-ahead' ),
+												wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $link_ahead_item['due'] ),
+												$link_ahead_item['count']
+											)
+										);
+									} else {
+										echo esc_html(
+											sprintf(
+												/* translators: 1: date and time, 2: relative time such as "3 days", 3: number of placeholders. */
+												_n( '%1$s, in %2$s · %3$d placeholder', '%1$s, in %2$s · %3$d placeholders', $link_ahead_item['count'], 'link-ahead' ),
+												wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $link_ahead_item['time'] ),
+												human_time_diff( time(), $link_ahead_item['time'] ),
+												$link_ahead_item['count']
+											)
+										);
+									}
 									?>
 								</span>
 							</li>
@@ -489,8 +659,12 @@ function link_ahead_render_report() {
 				<?php $link_ahead_n = 0; ?>
 				<?php foreach ( $views as $link_ahead_key => $link_ahead_label ) : ?>
 					<li>
-						<?php echo $link_ahead_n++ ? ' | ' : ''; ?>
-						<a data-la-view="<?php echo esc_attr( $link_ahead_key ); ?>" href="<?php echo esc_url( 'all' === $link_ahead_key ? $base_url : add_query_arg( 'state', $link_ahead_key, $base_url ) ); ?>"<?php echo $view === $link_ahead_key ? ' class="current" aria-current="page"' : ''; ?>><?php echo esc_html( $link_ahead_label ); ?> <span class="count">(<?php echo esc_html( number_format_i18n( $counts[ $link_ahead_key ] ) ); ?>)</span></a>
+						<?php echo esc_html( $link_ahead_n++ ? ' | ' : '' ); ?>
+						<?php if ( $view === $link_ahead_key ) : ?>
+							<a data-la-view="<?php echo esc_attr( $link_ahead_key ); ?>" href="<?php echo esc_url( link_ahead_view_url( $link_ahead_key, $base_url ) ); ?>" class="current" aria-current="page"><?php echo esc_html( $link_ahead_label ); ?> <span class="count">(<?php echo esc_html( number_format_i18n( $counts[ $link_ahead_key ] ) ); ?>)</span></a>
+						<?php else : ?>
+							<a data-la-view="<?php echo esc_attr( $link_ahead_key ); ?>" href="<?php echo esc_url( link_ahead_view_url( $link_ahead_key, $base_url ) ); ?>"><?php echo esc_html( $link_ahead_label ); ?> <span class="count">(<?php echo esc_html( number_format_i18n( $counts[ $link_ahead_key ] ) ); ?>)</span></a>
+						<?php endif; ?>
 					</li>
 				<?php endforeach; ?>
 			</ul>
@@ -512,14 +686,17 @@ function link_ahead_render_report() {
 						<?php
 						$target = $row['target_id'];
 						$state  = $row['state'];
-						$hint   = link_ahead_state_hint( $state['key'] );
+						$hint   = link_ahead_state_hint( $state['key'], $state['time'] );
 						?>
 						<tr data-la-group="<?php echo esc_attr( $state['group'] ); ?>" data-la-target="<?php echo esc_attr( (string) $target ); ?>">
-							<td data-label="<?php esc_attr_e( 'In post', 'link-ahead' ); ?>"><a href="<?php echo esc_url( (string) get_edit_post_link( $row['source'] ) ); ?>"><?php echo esc_html( get_the_title( $row['source'] ) ); ?></a></td>
+							<td data-label="<?php esc_attr_e( 'In post', 'link-ahead' ); ?>">
+								<a href="<?php echo esc_url( (string) get_edit_post_link( $row['source'] ) ); ?>"><?php echo esc_html( link_ahead_title( $row['source'] ) ); ?></a>
+								<span class="link-ahead-sub"><?php echo esc_html( link_ahead_source_note( $row['source'] ) ); ?></span>
+							</td>
 							<td data-label="<?php esc_attr_e( 'Link text', 'link-ahead' ); ?>"><span class="link-ahead-text"><?php echo esc_html( $row['text'] ); ?></span></td>
 							<td data-label="<?php esc_attr_e( 'Target', 'link-ahead' ); ?>">
 								<?php if ( get_post( $target ) && current_user_can( 'edit_post', $target ) ) : ?>
-									<a href="<?php echo esc_url( (string) get_edit_post_link( $target ) ); ?>"><?php echo esc_html( get_the_title( $target ) ); ?></a>
+									<a href="<?php echo esc_url( (string) get_edit_post_link( $target ) ); ?>"><?php echo esc_html( link_ahead_title( $target ) ); ?></a>
 								<?php else : ?>
 									<?php echo esc_html( '#' . $target ); ?>
 								<?php endif; ?>

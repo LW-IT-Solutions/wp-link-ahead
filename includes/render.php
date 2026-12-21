@@ -192,16 +192,16 @@ function link_ahead_shortcode_placeholders( $content ) {
 function link_ahead_search_content( $needle, $limit ) {
 	$query = new WP_Query(
 		array(
-			's'                => $needle,
-			'sentence'         => true,
-			'post_type'        => 'any',
-			'post_status'      => array( 'publish', 'future', 'draft', 'pending', 'private' ),
-			'fields'           => 'ids',
-			'posts_per_page'   => (int) $limit,
-			'orderby'          => 'date',
-			'order'            => 'DESC',
-			'no_found_rows'    => true,
-			'lang'             => '',
+			's'              => $needle,
+			'sentence'       => true,
+			'post_type'      => 'any',
+			'post_status'    => array( 'publish', 'future', 'draft', 'pending', 'private' ),
+			'fields'         => 'ids',
+			'posts_per_page' => (int) $limit,
+			'orderby'        => 'date',
+			'order'          => 'DESC',
+			'no_found_rows'  => true,
+			'lang'           => '',
 		)
 	);
 	return array_map( 'intval', $query->posts );
@@ -250,7 +250,8 @@ function link_ahead_translation_ids( $post_id ) {
  */
 function link_ahead_on_publish( $new_status, $old_status, $post ) {
 	$published = 'publish' === $new_status;
-	if ( $published === ( 'publish' === $old_status ) || ! $post instanceof WP_Post ) {
+	$was       = 'publish' === $old_status;
+	if ( $was === $published || ! $post instanceof WP_Post ) {
 		return;
 	}
 	$linking = link_ahead_find_linking_posts( link_ahead_translation_ids( $post->ID ) );

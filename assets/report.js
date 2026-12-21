@@ -3,7 +3,7 @@
  *
  * Counts up the tiles once, links the ring chart with the tiles, filters the list by group and search term
  * without reloading, and shows the placeholders of one target when its dot on the timeline is chosen.
- * Everything works without this script; it only reads the page and sends nothing anywhere.
+ * Everything works without this script (the links then reload the page); it only reads the page and sends nothing anywhere.
  * Texts: window.linkAheadReport.
  */
 ( function () {
@@ -17,8 +17,18 @@
 	var still = window.matchMedia && window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches;
 	var numbers = window.Intl && Intl.NumberFormat ? new Intl.NumberFormat( document.documentElement.lang || undefined ) : null;
 
+	// Replacement through a function, so "$&" or "$1" in a post title stays literal.
 	function fill( text, a, b ) {
-		return String( text || '' ).replace( '%1$d', a ).replace( '%2$d', b ).replace( '%s', a );
+		return String( text || '' )
+			.replace( '%1$d', function () {
+				return String( a );
+			} )
+			.replace( '%2$d', function () {
+				return String( b );
+			} )
+			.replace( '%s', function () {
+				return String( a );
+			} );
 	}
 
 	// Tiles count up once (not with reduced motion); the final number is in the page.
@@ -68,6 +78,20 @@
 		seg.addEventListener( 'focus', on );
 		seg.addEventListener( 'mouseleave', off );
 		seg.addEventListener( 'blur', off );
+		// Choosing a segment shows its group, like the group links below the overview.
+		function choose() {
+			var link = key ? wrap.querySelector( '.subsubsub a[data-la-view="' + key + '"]' ) : null;
+			if ( link ) {
+				link.click();
+			}
+		}
+		seg.addEventListener( 'click', choose );
+		seg.addEventListener( 'keydown', function ( event ) {
+			if ( 'Enter' === event.key || ' ' === event.key ) {
+				event.preventDefault();
+				choose();
+			}
+		} );
 	} );
 
 	var tools = wrap.querySelector( '[data-la-tools]' );
@@ -115,8 +139,13 @@
 	only.appendChild( onlyReset );
 	var none = document.createElement( 'p' );
 	none.className = 'link-ahead-none';
-	none.textContent = t.none || '';
+	none.textContent = ( t.none || '' ) + ' ';
 	none.hidden = true;
+	var noneReset = document.createElement( 'button' );
+	noneReset.type = 'button';
+	noneReset.className = 'button button-small';
+	noneReset.textContent = t.reset || '';
+	none.appendChild( noneReset );
 	tools.appendChild( label );
 	tools.appendChild( status );
 	tools.parentNode.insertBefore( only, tools.nextSibling );
@@ -149,7 +178,7 @@
 	function apply() {
 		var n = 0;
 		Array.prototype.forEach.call( rows, function ( row ) {
-			var cells = Array.prototype.slice.call( row.cells, 0, 3 );
+			var cells = Array.prototype.slice.call( row.cells, 0, 4 );
 			cells.forEach( unmark );
 			var words = cells.map( function ( c ) {
 				return c.textContent;
@@ -187,29 +216,50 @@
 		}
 	} );
 
-	// The group links filter in place when the page shows all placeholders.
+	// The group links and the tiles filter in place when the page shows all placeholders.
+	var views = wrap.querySelectorAll( '.subsubsub a[data-la-view]' );
+	function showGroup( key, href ) {
+		group = key;
+		Array.prototype.forEach.call( views, function ( other ) {
+			var current = other.getAttribute( 'data-la-view' ) === key;
+			other.classList.toggle( 'current', current );
+			if ( current ) {
+				other.setAttribute( 'aria-current', 'page' );
+			} else {
+				other.removeAttribute( 'aria-current' );
+			}
+		} );
+		Array.prototype.forEach.call( wrap.querySelectorAll( '.link-ahead-tile' ), function ( tile ) {
+			tile.classList.toggle( 'is-current', 'all' !== key && tile.classList.contains( 'is-' + key ) );
+		} );
+		if ( href && window.history && window.history.replaceState ) {
+			window.history.replaceState( null, '', href );
+		}
+		apply();
+	}
 	if ( allHere ) {
-		var views = wrap.querySelectorAll( '.subsubsub a[data-la-view]' );
-		Array.prototype.forEach.call( views, function ( link ) {
+		Array.prototype.forEach.call( wrap.querySelectorAll( 'a[data-la-view]' ), function ( link ) {
 			link.addEventListener( 'click', function ( event ) {
 				event.preventDefault();
-				group = link.getAttribute( 'data-la-view' );
-				Array.prototype.forEach.call( views, function ( other ) {
-					var current = other === link;
-					other.classList.toggle( 'current', current );
-					if ( current ) {
-						other.setAttribute( 'aria-current', 'page' );
-					} else {
-						other.removeAttribute( 'aria-current' );
-					}
-				} );
-				if ( window.history && window.history.replaceState ) {
-					window.history.replaceState( null, '', link.href );
+				showGroup( link.getAttribute( 'data-la-view' ), link.href );
+				if ( link.classList.contains( 'link-ahead-tile-link' ) ) {
+					table.scrollIntoView( { behavior: still ? 'auto' : 'smooth', block: 'start' } );
 				}
-				apply();
 			} );
 		} );
 	}
+	noneReset.addEventListener( 'click', function () {
+		search.value = '';
+		term = '';
+		target = '';
+		only.hidden = true;
+		if ( allHere ) {
+			showGroup( 'all', wrap.querySelector( '.subsubsub a[data-la-view="all"]' ).href );
+		} else {
+			apply();
+		}
+		search.focus();
+	} );
 
 	// A dot on the timeline shows the placeholders of its target.
 	Array.prototype.forEach.call( wrap.querySelectorAll( 'a.link-ahead-dot[data-la-target]' ), function ( dot ) {
