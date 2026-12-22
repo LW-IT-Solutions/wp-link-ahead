@@ -128,8 +128,8 @@ No. Like the normal link, the format is not offered inside buttons and navigatio
 = 0.2.0 =
 * Tools → Link Ahead opens with tiles for all, waiting, linked and placeholders that need attention, plus filter views for each group.
 * A timeline shows when the waiting links turn on, with date, relative time and number of placeholders per target.
-* Every state has a colored badge with an icon; placeholders that need attention are listed first, each with a short hint what to do.
-* Empty report: a short guide how to add the first placeholder.
+* Every state has a colored badge with an icon; placeholders that need attention are listed first, each with a short hint on what to do.
+* Empty report: a short guide on how to add the first placeholder.
 * The link picker in the editor shows the status as a colored marker and the post type as a label; placeholders are tinted in the editor canvas.
 * Narrow screens: the report table turns into stacked cards, filter links are at least 40 px high.
 * Front end, stored markup and cache purging are unchanged.
