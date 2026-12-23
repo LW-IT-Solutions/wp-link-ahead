@@ -78,7 +78,8 @@ function link_ahead_filter_content( $content ) {
 
 	while ( $tags->next_tag( 'a' ) ) {
 		$target = $tags->get_attribute( 'data-link-ahead' );
-		if ( null === $target || ! ctype_digit( (string) $target ) ) {
+		// A valueless attribute is true (casts to 1), and get_post( 0 ) uses the current post.
+		if ( ! is_string( $target ) || ! ctype_digit( $target ) || 0 === (int) $target ) {
 			continue;
 		}
 
