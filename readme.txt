@@ -30,7 +30,7 @@ The editor stores `<a class="link-ahead" data-link-ahead="123">text</a>`. An anc
 
 Because the placeholder is ordinary markup, the text stays readable when the plugin is deactivated; it is simply not linked. The plugin stores no options and no data of its own, so there is nothing to clean up on uninstall.
 
-The editor reads the possible targets through the plugin's own REST route `link-ahead/v1/targets` on the same site. It returns only posts the current user can edit. The picker searches all public post types; the filter `link_ahead_post_types` changes the list.
+The editor reads the possible targets through the plugin's own REST route `link-ahead/v1/targets` on the same site. It returns only posts the current user can edit or read. The picker searches all public post types; the filter `link_ahead_post_types` changes the list.
 
 For the classic editor there is a shortcode: `[link_ahead id="123"]link text[/link_ahead]`. The ID is the number in the editor address of the target post (`post.php?post=123`). Unlike the block editor markup, a shortcode shows as plain shortcode text while the plugin is deactivated.
 

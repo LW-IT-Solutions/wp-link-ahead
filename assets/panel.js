@@ -268,7 +268,10 @@
 	function PrePublishCheck() {
 		var open = useSelect( function ( select ) {
 			var editor = select( 'core/editor' );
-			return editor.isPublishSidebarOpened ? editor.isPublishSidebarOpened() : false;
+			if ( ! editor.isPublishSidebarOpened ) {
+				editor = select( 'core/edit-post' ); // WordPress 6.5 keeps this state in the edit-post store.
+			}
+			return editor && editor.isPublishSidebarOpened ? editor.isPublishSidebarOpened() : false;
 		}, [] );
 		var postId = useSelect( function ( select ) {
 			return select( 'core/editor' ).getCurrentPostId();

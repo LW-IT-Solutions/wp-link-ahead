@@ -84,11 +84,13 @@ function link_ahead_collect() {
 	$ids        = array_values( array_unique( array_merge( $anchors, $shortcodes ) ) );
 	$posts      = array_filter( array_map( 'get_post', $ids ) );
 
-	$rows = array();
+	$rows    = array();
+	$scanned = 0;
 	foreach ( $posts as $post ) {
 		if ( ! current_user_can( 'edit_post', $post->ID ) ) {
 			continue;
 		}
+		++$scanned;
 		$found = array();
 		if ( preg_match_all( '~<a\b[^>]*\bdata-link-ahead="(\d+)"[^>]*>(.*?)</a>~is', $post->post_content, $matches, PREG_SET_ORDER ) ) {
 			foreach ( $matches as $match ) {
@@ -107,7 +109,7 @@ function link_ahead_collect() {
 		}
 	}
 	$truncated = count( $anchors ) >= LINK_AHEAD_REPORT_LIMIT || count( $shortcodes ) >= LINK_AHEAD_REPORT_LIMIT;
-	return array( $rows, $truncated, count( $posts ) );
+	return array( $rows, $truncated, $scanned );
 }
 
 /**
@@ -178,7 +180,8 @@ function link_ahead_target_state( $target_id ) {
 /**
  * What an editor can do about a target in this state, or an empty string.
  *
- * @param string $key State key from link_ahead_target_state().
+ * @param string $key  State key from link_ahead_target_state().
+ * @param int    $time Publication time of a scheduled target, 0 if unknown.
  * @return string
  */
 function link_ahead_state_hint( $key, $time = 0 ) {
@@ -385,7 +388,8 @@ function link_ahead_timeline( array $rows ) {
 		}
 		$items[ $row['target_id'] ] = array(
 			'id'    => $row['target_id'],
-			'title' => get_the_title( $row['target_id'] ),
+			// Like in the table: no title of a post the user cannot edit.
+			'title' => current_user_can( 'edit_post', $row['target_id'] ) ? get_the_title( $row['target_id'] ) : '#' . $row['target_id'],
 			'time'  => max( $now, $row['state']['time'] ),
 			'due'   => $row['state']['time'],
 			'count' => 0,
@@ -451,26 +455,40 @@ function link_ahead_source_note( $post_id ) {
 }
 
 /**
+ * Place of every dot on the timeline: position in percent and row. A dot closer than 4 % to another one moves to the
+ * first row that is free there.
+ *
+ * @param array $timeline Result of link_ahead_timeline().
+ * @return array[] Position and row per item, in the order of the items.
+ */
+function link_ahead_timeline_places( array $timeline ) {
+	$places = array();
+	foreach ( $timeline['items'] as $item ) {
+		$pos   = min( 100, max( 0, ( $item['time'] - time() ) / ( $timeline['days'] * DAY_IN_SECONDS ) * 100 ) );
+		$taken = array();
+		foreach ( $places as $place ) {
+			if ( abs( $place[0] - $pos ) < 4 ) {
+				$taken[ $place[1] ] = true;
+			}
+		}
+		$row = 0;
+		while ( $row < 3 && isset( $taken[ $row ] ) ) {
+			++$row;
+		}
+		$places[] = array( $pos, $row );
+	}
+	return $places;
+}
+
+/**
  * How many rows of dots the timeline needs (dots on nearly the same day are stacked).
  *
  * @param array $timeline Result of link_ahead_timeline().
  * @return int
  */
 function link_ahead_timeline_rows( array $timeline ) {
-	$seen = array();
-	$max  = 0;
-	foreach ( $timeline['items'] as $item ) {
-		$pos = min( 100, max( 0, ( $item['time'] - time() ) / ( $timeline['days'] * DAY_IN_SECONDS ) * 100 ) );
-		$row = 0;
-		foreach ( $seen as $other ) {
-			if ( abs( $other - $pos ) < 4 ) {
-				++$row;
-			}
-		}
-		$seen[] = $pos;
-		$max    = max( $max, min( 3, $row ) );
-	}
-	return $max + 1;
+	$rows = wp_list_pluck( link_ahead_timeline_places( $timeline ), 1 );
+	return $rows ? max( $rows ) + 1 : 1;
 }
 
 /**
@@ -598,19 +616,10 @@ function link_ahead_render_report() {
 							echo esc_html( sprintf( _n( '+%d day', '+%d days', $timeline['days'], 'link-ahead' ), $timeline['days'] ) );
 							?>
 						</span>
-						<?php $link_ahead_prev = array(); ?>
+						<?php $link_ahead_places = link_ahead_timeline_places( $timeline ); ?>
 						<?php foreach ( $timeline['items'] as $link_ahead_i => $link_ahead_item ) : ?>
 							<?php
-							$link_ahead_pos = min( 100, max( 0, ( $link_ahead_item['time'] - time() ) / ( $timeline['days'] * DAY_IN_SECONDS ) * 100 ) );
-							// Dots closer than 4 % share a column: each further one sits one row higher.
-							$link_ahead_row = 0;
-							foreach ( $link_ahead_prev as $link_ahead_other ) {
-								if ( abs( $link_ahead_other - $link_ahead_pos ) < 4 ) {
-									++$link_ahead_row;
-								}
-							}
-							$link_ahead_prev[] = $link_ahead_pos;
-							$link_ahead_row    = min( 3, $link_ahead_row );
+							list( $link_ahead_pos, $link_ahead_row ) = $link_ahead_places[ $link_ahead_i ];
 							?>
 							<?php
 							/* translators: 1: number on the timeline, 2: post title, 3: date and time */

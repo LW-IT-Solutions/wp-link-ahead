@@ -3,8 +3,8 @@
  * REST route for the block editor: link-ahead/v1/targets.
  *
  * One request finds possible targets in every public post type (search) or
- * returns the state of the targets of one post (include). It only reads posts
- * the current user may edit and sends nothing anywhere.
+ * returns the state of the targets of one post (include). It only returns
+ * titles of posts the current user may edit or read and sends nothing anywhere.
  *
  * @package LinkAhead
  */
